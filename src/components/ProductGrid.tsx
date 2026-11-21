@@ -27,6 +27,13 @@ interface StockReal {
 // dirección/puerto, solo hay que cambiar esta constante.
 const API_URL = 'https://panalera-backend-production.up.railway.app/api/productos-web';
 
+// Búsqueda tolerante: ignora mayúsculas y tildes ("oleo" encuentra "Óleo")
+const normalizar = (texto: string) =>
+  (texto || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
 export default function ProductGrid({
   activeCategory,
   onSelectCategory,
@@ -135,11 +142,14 @@ export default function ProductGrid({
     }
 
     if (searchQuery.trim() !== '') {
-      const query = searchQuery.toLowerCase();
-      result = result.filter(p =>
-        p.name.toLowerCase().includes(query) ||
-        p.description.toLowerCase().includes(query)
-      );
+      // Cada palabra escrita tiene que aparecer (en cualquier orden) en el nombre,
+      // la descripción, la marca o la subcategoría del producto.
+      const palabras = normalizar(searchQuery).split(/\s+/).filter(Boolean);
+      result = result.filter(p => {
+        const texto = normalizar(`${p.name} ${p.description} ${p.brand || ''} ${p.subCategory || ''}`);
+        const textoSinEspacios = texto.replace(/\s+/g, '');
+        return palabras.every(w => texto.includes(w) || textoSinEspacios.includes(w));
+      });
     }
 
     if (sortBy === 'priceAsc') {
