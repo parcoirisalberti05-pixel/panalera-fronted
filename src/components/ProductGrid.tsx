@@ -128,16 +128,18 @@ export default function ProductGrid({
 
   const filteredProducts = useMemo(() => {
     let result = [...mergedProducts];
+    // Si hay algo escrito en el buscador, se busca en todo el catálogo
+    const buscando = searchQuery.trim() !== '';
 
-    if (activeCategory) {
+    if (activeCategory && !buscando) {
       result = result.filter(p => p.category === activeCategory);
     }
 
-    if (activeCategory === 'pañales' && activeBrand) {
+    if (!buscando && activeCategory === 'pañales' && activeBrand) {
       result = result.filter(p => p.brand === activeBrand);
     }
 
-    if ((activeCategory === 'higiene' || activeCategory === 'alimentacion' || activeCategory === 'accesorios' || activeCategory === 'calzado') && activeSubCategory) {
+    if (!buscando && (activeCategory === 'higiene' || activeCategory === 'alimentacion' || activeCategory === 'accesorios' || activeCategory === 'calzado') && activeSubCategory) {
       result = result.filter(p => p.subCategory === activeSubCategory);
     }
 
@@ -187,7 +189,9 @@ export default function ProductGrid({
     return items;
   }, [filteredProducts]);
 
-  const activeCategoryLabel = categories.find(c => c.key === activeCategory)?.label || 'Todos los Productos';
+  const activeCategoryLabel = searchQuery.trim() !== ''
+    ? 'Resultados de la búsqueda'
+    : (categories.find(c => c.key === activeCategory)?.label || 'Todos los Productos');
 
   return (
     <div className="w-full space-y-6" id="product-grid-section">
