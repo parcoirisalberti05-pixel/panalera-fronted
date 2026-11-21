@@ -1,9 +1,34 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Menu, X, ShoppingCart, Package, Heart, Sparkles, Footprints, Search } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { CartItem } from '../types';
+import { CartItem, Product } from '../types';
+import { PRODUCTS as BASE_PRODUCTS } from '../data/products';
+import { CALZADO } from '../data/calzado';
 // @ts-expect-error - image asset
 import brandLogo from '../assets/images/Logo-Pañalera.46.44.jpeg';
+
+// Catálogo para las sugerencias del buscador
+const CATALOGO: Product[] = [...BASE_PRODUCTS, ...CALZADO];
+
+// Ignora mayúsculas y tildes ("oleo" encuentra "Óleo")
+const normalizar = (texto: string) =>
+  (texto || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+const ETIQUETA_CATEGORIA: Record<string, string> = {
+  pañales: 'Pañales',
+  higiene: 'Higiene',
+  alimentacion: 'Alimentación',
+  accesorios: 'Accesorios',
+  ropa: 'Ropa',
+  calzado: 'Calzado',
+  rodados: 'Rodados'
+};
+
+// Calzado: el nombre trae "art.XXX Talle N"; para mostrar y buscar se lo saca
+const nombreLimpio = (p: Product) => p.name.replace(/\s+art\.\S+\s+Talle\s+\d+$/i, '');
 
 interface NavbarProps {
   cartItems: CartItem[];
@@ -27,6 +52,39 @@ export default function Navbar({
   onSearchChange
 }: NavbarProps) {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [sugerenciasAbiertas, setSugerenciasAbiertas] = useState(false);
+
+  // Hasta 6 sugerencias, en todo el catálogo, mientras se escribe
+  const sugerencias = useMemo(() => {
+    const palabras = normalizar(searchQuery).split(/\s+/).filter(Boolean);
+    if (searchQuery.trim().length < 2 || palabras.length === 0) return [];
+    const vistos = new Set<string>();
+    const resultado: Product[] = [];
+    for (const p of CATALOGO) {
+      const texto = normalizar(`${nombreLimpio(p)} ${p.description} ${p.brand || ''} ${p.subCategory || ''}`);
+      const sinEspacios = texto.replace(/\s+/g, '');
+      if (!palabras.every((w) => texto.includes(w) || sinEspacios.includes(w))) continue;
+      const clave = p.modelKey || p.id;
+      if (vistos.has(clave)) continue;
+      vistos.add(clave);
+      resultado.push(p);
+      if (resultado.length >= 6) break;
+    }
+    return resultado;
+  }, [searchQuery]);
+
+  const elegirSugerencia = (p: Product) => {
+    onSelectCategory(null);
+    onNavigateToView('shop');
+    onSearchChange(nombreLimpio(p));
+    setSugerenciasAbiertas(false);
+    setTimeout(() => {
+      const grilla = document.getElementById('product-grid-section');
+      if (grilla) {
+        window.scrollTo({ top: grilla.getBoundingClientRect().top + window.scrollY - 140, behavior: 'smooth' });
+      }
+    }, 150);
+  };
 
   const menuOptions: { key: 'pañales' | 'higiene' | 'ropa' | 'calzado' | 'rodados' | 'alimentacion' | 'accesorios'; label: string }[] = [
     { key: 'pañales', label: 'Pañales' },
@@ -92,7 +150,12 @@ export default function Navbar({
                   type="text"
                   placeholder="¿Qué necesita tu bebé hoy?"
                   value={searchQuery}
+                  onFocus={() => setSugerenciasAbiertas(true)}
+                  onBlur={() => setTimeout(() => setSugerenciasAbiertas(false), 150)}
+                  onKeyDown={(e) => { if (e.key === 'Escape' || e.key === 'Enter') setSugerenciasAbiertas(false); }}
+                  autoComplete="off"
                   onChange={(e) => {
+                    setSugerenciasAbiertas(true);
                     onSearchChange(e.target.value);
                     if (currentView !== 'shop') {
                       onNavigateToView('shop');
@@ -110,6 +173,36 @@ export default function Navbar({
                   >
                     <X className="w-4 h-4" />
                   </button>
+                )}
+
+                {sugerenciasAbiertas && sugerencias.length > 0 && (
+                  <ul
+                    className="absolute left-0 right-0 top-full mt-2 bg-white border border-rose-100 rounded-2xl shadow-xl overflow-hidden z-50 min-w-[260px]"
+                    id="navbar-search-suggestions"
+                  >
+                    {sugerencias.map((p) => (
+                      <li key={p.modelKey || p.id}>
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => elegirSugerencia(p)}
+                          className="cursor-pointer w-full flex items-center gap-3 px-3 py-2 text-left hover:bg-rose-50 transition"
+                        >
+                          <div className="w-10 h-10 rounded-xl border border-rose-50 bg-white flex-shrink-0 overflow-hidden flex items-center justify-center">
+                            {p.image ? (
+                              <img src={p.image} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                            ) : (
+                              <Package className="w-5 h-5 text-rose-300" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-700 truncate">{nombreLimpio(p)}</p>
+                            <p className="text-[10px] text-slate-400">{ETIQUETA_CATEGORIA[p.category] || p.category}</p>
+                          </div>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
                 )}
               </div>
             </div>
@@ -270,12 +363,8 @@ export default function Navbar({
               {/* Sidebar Footer info */}
               <div className="mt-auto pt-4 border-t border-rose-50">
                 <div className="p-4 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
-                  <p className="text-xs text-slate-500 font-semibold mb-2">Pago Seguro</p>
-                  <div className="flex gap-1.5 opacity-60">
-                    <div className="w-8 h-5 bg-blue-800 rounded flex items-center justify-center text-[8px] text-white font-bold">VISA</div>
-                    <div className="w-8 h-5 bg-orange-500 rounded flex items-center justify-center text-[8px] text-white font-bold">MC</div>
-                    <div className="w-8 h-5 bg-green-600 rounded flex items-center justify-center text-[8px] text-white font-bold">AMEX</div>
-                  </div>
+                  <p className="text-xs text-slate-500 font-semibold mb-1">Formas de pago</p>
+                  <p className="text-xs text-slate-400 font-medium">Efectivo o transferencia bancaria</p>
                 </div>
                 <p className="text-[10px] text-slate-400 font-medium text-center mt-4">© 2026 Pañalera Arcoiris. Todos los derechos reservados.</p>
               </div>
