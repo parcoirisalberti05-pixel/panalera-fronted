@@ -104,6 +104,8 @@ export default function App() {
   const primeraCategoria = React.useRef(true);
   useEffect(() => {
     if (primeraCategoria.current) { primeraCategoria.current = false; return; }
+    // Si se entró por el link de un producto o calzado, no volver arriba
+    if (/^#(producto|calzado)\//.test(window.location.hash)) return;
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [activeCategory]);
   const [currentView, setCurrentView] = useState<'shop' | 'tracking'>('shop');
