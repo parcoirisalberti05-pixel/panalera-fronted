@@ -1,5 +1,5 @@
-import React, { useState, useMemo, useEffect } from 'react';
-import { Search, SlidersHorizontal, Sparkles, FilterX } from 'lucide-react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { Search, SlidersHorizontal, Sparkles, FilterX, Share2, Check } from 'lucide-react';
 import { Product } from '../types';
 import { PRODUCTS as BASE_PRODUCTS } from '../data/products';
 import { CALZADO } from '../data/calzado';
@@ -27,6 +27,29 @@ interface StockReal {
 // dirección/puerto, solo hay que cambiar esta constante.
 const API_URL = 'https://panalera-backend-production.up.railway.app/api/productos-web';
 
+type Categoria = 'pañales' | 'higiene' | 'ropa' | 'calzado' | 'rodados' | 'alimentacion' | 'accesorios';
+
+// Links propios: #categoria/higiene, #producto/<id> (y #calzado/<modelo>, que maneja ShoeCard)
+const CATEGORIA_A_SLUG: Record<Categoria, string> = {
+  'pañales': 'panales',
+  higiene: 'higiene',
+  alimentacion: 'alimentacion',
+  accesorios: 'accesorios',
+  ropa: 'ropa',
+  calzado: 'calzado',
+  rodados: 'rodados'
+};
+const SLUG_A_CATEGORIA: Record<string, Categoria> = Object.fromEntries(
+  (Object.entries(CATEGORIA_A_SLUG) as [Categoria, string][]).map(([cat, slug]) => [slug, cat])
+);
+const decodificar = (texto: string) => {
+  try { return decodeURIComponent(texto); } catch { return texto; }
+};
+const productoDeHash = (hash: string) =>
+  hash.startsWith('#producto/')
+    ? PRODUCTS.find((p) => p.id === decodificar(hash.slice('#producto/'.length)))
+    : undefined;
+
 // Búsqueda tolerante: ignora mayúsculas y tildes ("oleo" encuentra "Óleo")
 const normalizar = (texto: string) =>
   (texto || '')
@@ -44,12 +67,53 @@ export default function ProductGrid({
   const [sortBy, setSortBy] = useState<'default' | 'priceAsc' | 'priceDesc' | 'rating'>('default');
   const [selectedBrand, setSelectedBrand] = useState<'Estrella' | 'Huggies' | 'Pampers' | 'Baby Sec' | null>(null);
   const [selectedSubCategory, setSelectedSubCategory] = useState<string | null>(null);
+  const [copiado, setCopiado] = useState<string | null>(null);
+  const [resaltado, setResaltado] = useState<string | null>(null);
+  const primeraVez = useRef(true);
 
   // Mapa id_web -> { price, stock } con los datos reales del backend.
   // Empieza vacío: mientras no llegue la respuesta (o si el producto
   // todavía no está vinculado en productos_web), se usan los valores
   // estáticos de PRODUCTS como respaldo.
   const [realData, setRealData] = useState<Record<string, StockReal>>({});
+
+  // A) Al cambiar de categoría, el link de la barra de direcciones cambia con ella
+  useEffect(() => {
+    if (primeraVez.current) { primeraVez.current = false; return; }
+    const hash = window.location.hash;
+    let corresponde = false;
+    if (hash.startsWith('#calzado/')) corresponde = activeCategory === 'calzado';
+    else if (hash.startsWith('#producto/')) corresponde = productoDeHash(hash)?.category === activeCategory;
+    if (corresponde) return; // el link actual ya es de esta categoría
+    const nuevo = activeCategory
+      ? `#categoria/${CATEGORIA_A_SLUG[activeCategory]}`
+      : window.location.pathname + window.location.search;
+    window.history.replaceState(null, '', nuevo);
+  }, [activeCategory]);
+
+  // B) Si se entra por un link (#categoria/... o #producto/...), mostrar lo que corresponde
+  useEffect(() => {
+    const irAlLink = () => {
+      const hash = window.location.hash;
+      if (hash.startsWith('#categoria/')) {
+        const cat = SLUG_A_CATEGORIA[decodificar(hash.slice('#categoria/'.length))];
+        if (cat && cat !== activeCategory) {
+          setSearchQuery('');
+          onSelectCategory(cat);
+        }
+      } else if (hash.startsWith('#producto/')) {
+        const p = productoDeHash(hash);
+        if (p) {
+          setSearchQuery('');
+          if (p.category !== activeCategory) onSelectCategory(p.category);
+          setResaltado(p.id);
+        }
+      }
+    };
+    irAlLink();
+    window.addEventListener('hashchange', irAlLink);
+    return () => window.removeEventListener('hashchange', irAlLink);
+  }, [activeCategory, onSelectCategory]);
 
   // Si se entra por el link de un calzado (#calzado/...), mostrar esa categoría
   useEffect(() => {
@@ -188,6 +252,31 @@ export default function ProductGrid({
     });
     return items;
   }, [filteredProducts]);
+
+  // Al entrar por el link de un producto: llevarlo a la vista y resaltarlo un momento
+  useEffect(() => {
+    if (!resaltado) return;
+    const el = document.getElementById(`product-card-${resaltado}`);
+    if (!el) return; // todavía no se dibujó
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.classList.add('ring-4', 'ring-rose-300');
+    const t = setTimeout(() => {
+      el.classList.remove('ring-4', 'ring-rose-300');
+      setResaltado(null);
+    }, 3500);
+    return () => clearTimeout(t);
+  }, [resaltado, displayItems]);
+
+  const copiarLink = async (id: string) => {
+    const url = `${window.location.origin}${window.location.pathname}#producto/${encodeURIComponent(id)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiado(id);
+      setTimeout(() => setCopiado(null), 2000);
+    } catch {
+      window.prompt('Copiá este link:', url);
+    }
+  };
 
   const activeCategoryLabel = searchQuery.trim() !== ''
     ? 'Resultados de la búsqueda'
@@ -508,12 +597,21 @@ export default function ProductGrid({
                 onAddToCart={onAddToCart}
               />
             ) : (
-              // @ts-ignore
-              <ProductCard
-                key={item.product.id}
-                product={item.product}
-                onAddToCart={onAddToCart}
-              />
+              <div key={item.product.id} className="relative h-full">
+                <ProductCard
+                  product={item.product}
+                  onAddToCart={onAddToCart}
+                />
+                <button
+                  type="button"
+                  onClick={() => copiarLink(item.product.id)}
+                  title={copiado === item.product.id ? '¡Link copiado!' : 'Copiar link de este producto'}
+                  aria-label="Copiar link de este producto"
+                  className="cursor-pointer absolute top-14 right-3 z-10 w-8 h-8 rounded-full bg-white/90 hover:bg-white border border-rose-100 text-rose-400 hover:text-rose-600 shadow-sm flex items-center justify-center transition"
+                >
+                  {copiado === item.product.id ? <Check className="w-4 h-4 text-emerald-500" /> : <Share2 className="w-4 h-4" />}
+                </button>
+              </div>
             )
           )}
         </div>
