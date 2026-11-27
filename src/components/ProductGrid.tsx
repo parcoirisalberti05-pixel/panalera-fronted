@@ -57,6 +57,26 @@ const normalizar = (texto: string) =>
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
 
+// Subcategorías (y marcas de pañales) que tienen link propio: #categoria/higiene/oleo
+const FILTROS: Record<Categoria, string[]> = {
+  'pañales': ['Estrella', 'Huggies', 'Pampers', 'Baby Sec'],
+  higiene: ['Oleo', 'Shampoo', 'Acondicionador', 'Algodón', 'Toallitas Humedas', 'Jabon', 'Perfume', 'Talco', 'Protección', 'Crema', 'Aceite'],
+  alimentacion: ['Nutrilon', 'Sancor Advance', 'Vital', 'Otros'],
+  accesorios: ['Avent', 'Nuk', 'Loopi', 'Natelle', 'Dispita', 'Vaita', 'Varias Marcas'],
+  calzado: ['No caminantes', 'Primeros pasos', 'Kids'],
+  ropa: [],
+  rodados: []
+};
+const slugify = (texto: string) => normalizar(texto).trim().replace(/\s+/g, '-');
+const hashDe = (cat: Categoria, filtro: string | null) =>
+  `#categoria/${CATEGORIA_A_SLUG[cat]}${filtro ? '/' + slugify(filtro) : ''}`;
+const filtroDeHash = (hash: string, cat: Categoria | null): string | null => {
+  if (!cat || !hash.startsWith('#categoria/')) return null;
+  const [slugCat, slugFiltro] = hash.slice('#categoria/'.length).split('/');
+  if (SLUG_A_CATEGORIA[decodificar(slugCat)] !== cat || !slugFiltro) return null;
+  return FILTROS[cat].find((f) => slugify(f) === decodificar(slugFiltro).toLowerCase()) || null;
+};
+
 export default function ProductGrid({
   activeCategory,
   onSelectCategory,
@@ -70,6 +90,16 @@ export default function ProductGrid({
   const [copiado, setCopiado] = useState<string | null>(null);
   const [resaltado, setResaltado] = useState<string | null>(null);
   const primeraVez = useRef(true);
+  // Link al que la página se está acomodando (para no pisarlo mientras tanto)
+  const pretendido = useRef<{ hash: string; t: number } | null>(null);
+
+  const activeBrand = activeCategory === 'pañales' ? selectedBrand : null;
+  const activeSubCategory = (activeCategory === 'higiene' || activeCategory === 'alimentacion' || activeCategory === 'accesorios' || activeCategory === 'calzado') ? selectedSubCategory : null;
+
+  const aplicarFiltro = (cat: Categoria, filtro: string | null) => {
+    if (cat === 'pañales') setSelectedBrand(filtro as any);
+    else setSelectedSubCategory(filtro);
+  };
 
   // Mapa id_web -> { price, stock } con los datos reales del backend.
   // Empieza vacío: mientras no llegue la respuesta (o si el producto
@@ -77,29 +107,43 @@ export default function ProductGrid({
   // estáticos de PRODUCTS como respaldo.
   const [realData, setRealData] = useState<Record<string, StockReal>>({});
 
-  // A) Al cambiar de categoría, el link de la barra de direcciones cambia con ella
+  // A) Al cambiar de categoría o de subcategoría, el link de la barra de direcciones cambia con ellas
   useEffect(() => {
     if (primeraVez.current) { primeraVez.current = false; return; }
+    const filtro = activeBrand || activeSubCategory;
     const hash = window.location.hash;
-    let corresponde = false;
-    if (hash.startsWith('#calzado/')) corresponde = activeCategory === 'calzado';
-    else if (hash.startsWith('#producto/')) corresponde = productoDeHash(hash)?.category === activeCategory;
-    if (corresponde) return; // el link actual ya es de esta categoría
+    if (!filtro) {
+      let corresponde = false;
+      if (hash.startsWith('#calzado/')) corresponde = activeCategory === 'calzado';
+      else if (hash.startsWith('#producto/')) corresponde = productoDeHash(hash)?.category === activeCategory;
+      if (corresponde) return; // el link actual ya es de esta categoría
+    }
     const nuevo = activeCategory
-      ? `#categoria/${CATEGORIA_A_SLUG[activeCategory]}`
+      ? hashDe(activeCategory, filtro)
       : window.location.pathname + window.location.search;
+    const esperado = pretendido.current;
+    if (esperado) {
+      if (decodificar(esperado.hash).toLowerCase() === nuevo.toLowerCase()) { pretendido.current = null; return; }
+      if (Date.now() - esperado.t < 1500) return; // la página todavía se está acomodando al link
+      pretendido.current = null;
+    }
     window.history.replaceState(null, '', nuevo);
-  }, [activeCategory]);
+  }, [activeCategory, activeBrand, activeSubCategory]);
 
   // B) Si se entra por un link (#categoria/... o #producto/...), mostrar lo que corresponde
   useEffect(() => {
-    const irAlLink = () => {
+    // desdeEvento: true si el link cambió con la página ya abierta (pegado en la barra, botón atrás)
+    const irAlLink = (desdeEvento: boolean) => {
       const hash = window.location.hash;
       if (hash.startsWith('#categoria/')) {
-        const cat = SLUG_A_CATEGORIA[decodificar(hash.slice('#categoria/'.length))];
+        const cat = SLUG_A_CATEGORIA[decodificar(hash.slice('#categoria/'.length).split('/')[0])];
         if (cat && cat !== activeCategory) {
+          pretendido.current = { hash, t: Date.now() };
           setSearchQuery('');
-          onSelectCategory(cat);
+          onSelectCategory(cat); // el filtro se aplica al cambiar de categoría
+        } else if (cat && desdeEvento) {
+          pretendido.current = { hash, t: Date.now() };
+          aplicarFiltro(cat, filtroDeHash(hash, cat));
         }
       } else if (hash.startsWith('#producto/')) {
         const p = productoDeHash(hash);
@@ -110,9 +154,10 @@ export default function ProductGrid({
         }
       }
     };
-    irAlLink();
-    window.addEventListener('hashchange', irAlLink);
-    return () => window.removeEventListener('hashchange', irAlLink);
+    const alCambiarHash = () => irAlLink(true);
+    irAlLink(false);
+    window.addEventListener('hashchange', alCambiarHash);
+    return () => window.removeEventListener('hashchange', alCambiarHash);
   }, [activeCategory, onSelectCategory]);
 
   // Si se entra por el link de un calzado (#calzado/...), mostrar esa categoría
@@ -174,10 +219,10 @@ export default function ProductGrid({
   useEffect(() => {
     setSelectedBrand(null);
     setSelectedSubCategory(null);
+    // Si se entró por un link con subcategoría (#categoria/higiene/oleo), aplicarla
+    const filtro = filtroDeHash(window.location.hash, activeCategory);
+    if (activeCategory && filtro) aplicarFiltro(activeCategory, filtro);
   }, [activeCategory]);
-
-  const activeBrand = activeCategory === 'pañales' ? selectedBrand : null;
-  const activeSubCategory = (activeCategory === 'higiene' || activeCategory === 'alimentacion' || activeCategory === 'accesorios' || activeCategory === 'calzado') ? selectedSubCategory : null;
 
   const categories: { key: 'pañales' | 'higiene' | 'ropa' | 'calzado' | 'rodados' | 'alimentacion' | 'accesorios' | null; label: string }[] = [
     { key: null, label: 'Todos' },
